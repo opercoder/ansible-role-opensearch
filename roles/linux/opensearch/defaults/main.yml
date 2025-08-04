@@ -23,3 +23,38 @@ systemctl_path: /etc/systemd/system
 
 # Auth type: 'internal' or 'oidc' (OpenID). Default: internal
 auth_type: internal
+
+os_data_path: /mnt/data
+os_logs_path: /mnt/log
+
+s3_backup_enabled: true
+s3_repository_name: "s3-backup"
+s3_backup_bucket: ""
+s3_backup_region: "us-east-1"
+s3_backup_base_path: "opensearch-snapshots"
+s3_access_key: ""
+s3_secret_key: ""
+
+s3_backup_compress: true
+s3_backup_encryption: true
+s3_backup_buffer_size: "100mb"
+s3_backup_chunk_size: "1gb"
+
+s3_backup_endpoint: ""
+
+sm_backup_enabled: false
+sm_policy_name: "automated-s3-backup"
+sm_policy_description: "Automated S3 backup with retention policy"
+
+sm_creation_schedule: "0 2 * * *"       
+sm_deletion_schedule: "0 3 * * *"       
+sm_timezone: "UTC"
+
+sm_retention_period: "30d"               
+sm_creation_time_limit: "1h"           
+sm_deletion_time_limit: "1h"          
+
+sm_date_format: "yyyy-MM-dd-HH-mm-ss"
+sm_backup_indices: "*"
+
+create_manual_snapshot: false

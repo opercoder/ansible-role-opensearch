@@ -78,3 +78,9 @@
   debug:
     msg: "{{ os_roles }}"
   run_once: true
+  
+- name: backup
+  ansible.builtin.import_tasks: backup.yml
+  when: s3_backup_enabled | default(false)
+  tags: 
+    - s3-backup-os
