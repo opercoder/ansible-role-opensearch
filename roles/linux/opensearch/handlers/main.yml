@@ -8,3 +8,19 @@
 
 - name: restart opensearch
   ansible.builtin.systemd: name=opensearch state=restarted enabled=yes
+
+- name: restart opensearch
+  systemd:
+    name: opensearch
+    state: restarted
+    daemon_reload: yes
+  become: yes
+  listen: restart opensearch
+
+- name: wait for opensearch
+  wait_for:
+    host: "{{ hostvars[inventory_hostname]['ip'] }}"
+    port: "{{ os_api_port }}"
+    delay: 15
+    timeout: 120
+  listen: restart opensearch

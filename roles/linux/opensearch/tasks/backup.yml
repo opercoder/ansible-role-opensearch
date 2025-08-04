@@ -1,0 +1,231 @@
+---
+- name: S3 Backup | Check if repository-s3 plugin is installed
+  shell: "{{ os_plugin_bin_path }} list | grep repository-s3"
+  register: s3_plugin_check
+  ignore_errors: yes
+  become: yes
+  when: s3_backup_enabled | default(false)
+
+- name: S3 Backup | Install repository-s3 plugin
+  shell: "{{ os_plugin_bin_path }} install repository-s3 --batch"
+  become: yes
+  when: 
+    - s3_backup_enabled | default(false)
+    - s3_plugin_check.rc != 0
+  register: plugin_installed
+  notify: restart opensearch
+
+- name: S3 Backup | Configure keystore credentials
+  block:
+    - name: Create keystore if not exists
+      shell: "sudo -u {{ os_user }} {{ os_home }}/bin/opensearch-keystore create"
+      args:
+        creates: "{{ os_conf_dir }}/opensearch.keystore"
+      become: yes
+
+    - name: Fix keystore permissions
+      file:
+        path: "{{ os_conf_dir }}/opensearch.keystore"
+        owner: "{{ os_user }}"
+        group: "{{ os_user }}"
+        mode: '0600'
+      become: yes
+
+    - name: Clean old S3 settings from keystore
+      shell: |
+        sudo -u {{ os_user }} {{ os_home }}/bin/opensearch-keystore remove s3.client.default.access_key 2>/dev/null || true
+        sudo -u {{ os_user }} {{ os_home }}/bin/opensearch-keystore remove s3.client.default.secret_key 2>/dev/null || true
+        sudo -u {{ os_user }} {{ os_home }}/bin/opensearch-keystore remove s3.client.default.region 2>/dev/null || true
+        sudo -u {{ os_user }} {{ os_home }}/bin/opensearch-keystore remove s3.client.default.endpoint 2>/dev/null || true
+      become: yes
+
+    - name: Add S3 credentials to keystore (only secrets)
+      shell: |
+        echo '{{ s3_access_key }}' | sudo -u {{ os_user }} {{ os_home }}/bin/opensearch-keystore add --force --stdin s3.client.default.access_key
+        echo '{{ s3_secret_key }}' | sudo -u {{ os_user }} {{ os_home }}/bin/opensearch-keystore add --force --stdin s3.client.default.secret_key
+      become: yes
+      no_log: true
+      register: keystore_updated
+
+    - name: Reload secure settings
+      uri:
+        url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_nodes/reload_secure_settings"
+        method: POST
+        user: admin
+        password: "{{ admin_password }}"
+        validate_certs: no
+        body_format: json
+        body: {}
+      run_once: true
+      when: keystore_updated.changed
+
+  when: s3_backup_enabled | default(false)
+
+- name: S3 Backup | Create S3 repository in bucket root
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_snapshot/{{ s3_repository_name }}"
+    method: PUT
+    user: admin
+    password: "{{ admin_password }}"
+    validate_certs: no
+    body_format: json
+    body:
+      type: s3
+      settings:
+        bucket: "{{ s3_backup_bucket }}"
+        client: "default"
+        region: "{{ s3_backup_region | default('us-east-1') }}"
+        endpoint: "{{ s3_backup_endpoint }}"
+        protocol: "https"
+        path_style_access: true
+        compress: "{{ s3_backup_compress | default(true) }}"
+        server_side_encryption: "{{ s3_backup_encryption | default(false) }}"
+        disable_chunked_encoding: true
+        buffer_size: "{{ s3_backup_buffer_size | default('100mb') }}"
+        chunk_size: "{{ s3_backup_chunk_size | default('1gb') }}"
+    status_code: [200, 201]
+  run_once: true
+  when: s3_backup_enabled | default(false)
+
+- name: S3 Backup | Verify S3 repository
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_snapshot/{{ s3_repository_name }}/_verify"
+    method: POST
+    user: admin
+    password: "{{ admin_password }}"
+    validate_certs: no
+    timeout: 60
+  run_once: true
+  ignore_errors: yes
+  when: s3_backup_enabled | default(false)
+
+- name: S3 Backup | Check if SM policy exists
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_plugins/_sm/policies/{{ sm_policy_name }}"
+    method: GET
+    user: admin
+    password: "{{ admin_password }}"
+    validate_certs: no
+  register: existing_sm_policy
+  ignore_errors: yes
+  run_once: true
+  when: 
+    - s3_backup_enabled | default(false)
+    - sm_backup_enabled | default(false)
+
+- name: S3 Backup | Create Snapshot Management policy
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_plugins/_sm/policies/{{ sm_policy_name }}"
+    method: POST
+    user: admin
+    password: "{{ admin_password }}"
+    validate_certs: no
+    body_format: json
+    body:
+      policy:
+        description: "{{ sm_policy_description | default('Automated S3 backup to bucket root') }}"
+        enabled: true
+        creation:
+          schedule:
+            cron:
+              expression: "{{ sm_creation_schedule | default('0 2 * * *') }}"
+              timezone: "{{ sm_timezone | default('UTC') }}"
+          time_limit: "{{ sm_creation_time_limit | default('2h') }}"
+        deletion:
+          schedule:
+            cron:
+              expression: "{{ sm_deletion_schedule | default('0 3 * * *') }}"
+              timezone: "{{ sm_timezone | default('UTC') }}"
+          condition:
+            max_age: "{{ sm_retention_period | default('30d') }}"
+          time_limit: "{{ sm_deletion_time_limit | default('1h') }}"
+        snapshot_config:
+          date_format: "{{ sm_date_format | default('yyyy-MM-dd-HH-mm-ss') }}"
+          timezone: "{{ sm_timezone | default('UTC') }}"
+          indices: "{{ sm_backup_indices | default('*,-.*') }}"
+          repository: "{{ s3_repository_name }}"
+          ignore_unavailable: true
+          include_global_state: false
+          partial: false
+          metadata:
+            taken_by: "opensearch-sm"
+            taken_reason: "scheduled backup"
+    status_code: [200, 201, 409]
+  run_once: true
+  when: 
+    - s3_backup_enabled | default(false)
+    - sm_backup_enabled | default(false)
+    - existing_sm_policy.status | default(404) != 200
+
+- name: S3 Backup | Update existing SM policy
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_plugins/_sm/policies/{{ sm_policy_name }}?if_seq_no={{ existing_sm_policy.json._seq_no }}&if_primary_term={{ existing_sm_policy.json._primary_term }}"
+    method: PUT
+    user: admin
+    password: "{{ admin_password }}"
+    validate_certs: no
+    body_format: json
+    body:
+      policy:
+        description: "{{ sm_policy_description | default('Automated S3 backup to bucket root') }}"
+        enabled: true
+        creation:
+          schedule:
+            cron:
+              expression: "{{ sm_creation_schedule | default('0 2 * * *') }}"
+              timezone: "{{ sm_timezone | default('UTC') }}"
+          time_limit: "{{ sm_creation_time_limit | default('2h') }}"
+        deletion:
+          schedule:
+            cron:
+              expression: "{{ sm_deletion_schedule | default('0 3 * * *') }}"
+              timezone: "{{ sm_timezone | default('UTC') }}"
+          condition:
+            max_age: "{{ sm_retention_period | default('30d') }}"
+          time_limit: "{{ sm_deletion_time_limit | default('1h') }}"
+        snapshot_config:
+          date_format: "{{ sm_date_format | default('yyyy-MM-dd-HH-mm-ss') }}"
+          timezone: "{{ sm_timezone | default('UTC') }}"
+          indices: "{{ sm_backup_indices | default('*,-.*') }}"
+          repository: "{{ s3_repository_name }}"
+          ignore_unavailable: true
+          include_global_state: false
+          partial: false
+          metadata:
+            taken_by: "opensearch-sm"
+            taken_reason: "scheduled backup"
+    status_code: [200, 201]
+  run_once: true
+  when: 
+    - s3_backup_enabled | default(false)
+    - sm_backup_enabled | default(false)
+    - existing_sm_policy.status | default(404) == 200
+
+- name: S3 Backup | Cleanup repository
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_snapshot/{{ s3_repository_name }}/_cleanup"
+    method: POST
+    user: admin
+    password: "{{ admin_password }}"
+    validate_certs: no
+    timeout: 300
+  run_once: true
+  ignore_errors: yes
+  when: 
+    - s3_backup_enabled | default(false)
+    - s3_backup_cleanup | default(false)
+
+- name: S3 Backup | Display backup configuration summary
+  debug:
+    msg:
+      - "✅ S3 Backup configured successfully!"
+      - "Repository: {{ s3_repository_name }}"
+      - "Bucket: {{ s3_backup_bucket }} (root level)"
+      - "Endpoint: {{ s3_backup_endpoint }}"
+      - "SM Policy: {{ sm_policy_name }} ({{ 'enabled' if sm_backup_enabled | default(false) else 'disabled' }})"
+      - "Backup schedule: {{ sm_creation_schedule | default('0 2 * * *') }}"
+      - "Retention: {{ sm_retention_period | default('30d') }}"
+      - "Indices: {{ sm_backup_indices | default('*,-.*') }}"
+      - "Files will be stored directly in bucket root (no base_path)"
+  run_once: true
+  when: s3_backup_enabled | default(false)
