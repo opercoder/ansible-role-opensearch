@@ -84,3 +84,10 @@
   when: s3_backup_enabled | default(false)
   tags: 
     - s3-backup-os
+
+- name: Include security management tasks
+  ansible.builtin.import_tasks: security_management.yml
+  when: manage_opensearch_security | default(false)
+  tags: 
+    - security_management
+    - never

@@ -58,3 +58,86 @@ sm_date_format: "yyyy-MM-dd-HH-mm-ss"
 sm_backup_indices: "*"
 
 create_manual_snapshot: false
+
+
+opensearch_security_roles:
+  - name: "graylog_dev_role"
+    definition:
+      cluster_permissions:
+        - "cluster:monitor/*"
+        - "cluster:admin/template/*"
+        - "indices:admin/aliases/*"
+        - "indices:data/read/msearch"
+        - "indices:data/write/bulk"
+      index_permissions:
+        - index_patterns: ["graylog-dev*"]
+          allowed_actions: ["*"]
+        - index_patterns: ["gl-events*"]
+          allowed_actions: ["*"]
+        - index_patterns: ["gl-system-events*"]
+          allowed_actions: ["*"]
+        - index_patterns: ["*"]
+          allowed_actions:
+            - "indices:admin/aliases/get"
+            - "indices:admin/aliases/exists"
+            - "indices:data/read/search"
+            - "indices:data/read/msearch"
+            - "indices:data/write/index"
+            - "indices:data/write/bulk"
+            - "indices:data/write/update"
+            - "indices:data/write/delete"
+  
+  - name: "graylog_prod_role"
+    definition:
+      cluster_permissions:
+        - "cluster:monitor/*"
+        - "cluster:admin/template/*"
+        - "indices:admin/aliases/*"
+        - "indices:data/read/msearch"
+        - "indices:data/write/bulk"
+      index_permissions:
+        - index_patterns: ["graylog-prod*", "gl-events*", "gl-system-events*"]
+          allowed_actions: ["*"]
+        - index_patterns: ["*"]
+          allowed_actions:
+            - "indices:admin/aliases/get"
+            - "indices:admin/aliases/exists"
+            - "indices:data/read/search"
+            - "indices:data/read/msearch"
+            - "indices:data/write/index"
+            - "indices:data/write/bulk"
+            - "indices:data/write/update"
+            - "indices:data/write/delete"
+
+opensearch_security_users:
+  - name: "graylog-dev"
+    password: "{{ graylog_dev_password | default('ChangeMe123!') }}"
+    roles: ["graylog_dev_role"]
+    backend_roles: []
+    attributes: {}
+  
+  - name: "graylog-prod"
+    password: "{{ graylog_prod_password | default('ChangeMe456!') }}"
+    roles: ["graylog_prod_role"]
+    backend_roles: []
+    attributes: {}
+
+opensearch_role_mappings:
+  - role_name: "graylog_dev_role"
+    reserved: false
+    backend_roles: []
+    hosts: []
+    users: ["graylog-dev"]
+    and_backend_roles: []
+    description: "Maps graylog-dev user to graylog_dev_role"
+  
+  - role_name: "graylog_prod_role"
+    reserved: false
+    backend_roles: []
+    hosts: []
+    users: ["graylog-prod"]
+    and_backend_roles: []
+    description: "Maps graylog-prod user to graylog_prod_role"
+
+# Флаг для включения/отключения управления пользователями
+manage_opensearch_security: false

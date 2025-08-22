@@ -1,0 +1,173 @@
+---
+# roles/linux/opensearch/tasks/security_management.yml
+
+- name: Security Management | Create OpenSearch Security roles
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_opendistro/_security/api/roles/{{ item.name }}"
+    method: PUT
+    user: admin
+    password: "{{ admin_password }}"
+    force_basic_auth: yes
+    validate_certs: no
+    headers:
+      Content-Type: "application/json"
+    body_format: json
+    body: "{{ item.definition }}"
+    status_code: [200, 201]
+    timeout: 30
+  loop: "{{ opensearch_security_roles | default([]) }}"
+  register: role_creation_result
+  run_once: true
+  when: opensearch_security_roles is defined
+  tags: security_management
+
+- name: Security Management | Display role creation results
+  debug:
+    msg: "Role {{ item.item.name }} - Status: {{ item.status }}"
+  loop: "{{ role_creation_result.results }}"
+  run_once: true
+  when: 
+    - opensearch_security_roles is defined
+    - role_creation_result.results is defined
+  tags: security_management
+
+- name: Security Management | Create OpenSearch Security users
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_opendistro/_security/api/internalusers/{{ item.name }}"
+    method: PUT
+    user: admin
+    password: "{{ admin_password }}"
+    force_basic_auth: yes
+    validate_certs: no
+    headers:
+      Content-Type: "application/json"
+    body_format: json
+    body:
+      password: "{{ item.password }}"
+      backend_roles: "{{ item.backend_roles | default([]) }}"
+      attributes: "{{ item.attributes | default({}) }}"
+    status_code: [200, 201]
+    timeout: 30
+  loop: "{{ opensearch_security_users | default([]) }}"
+  register: user_creation_result
+  run_once: true
+  when: opensearch_security_users is defined
+  tags: security_management
+
+- name: Security Management | Display user creation results
+  debug:
+    msg: "User {{ item.item.name }} - Status: {{ item.status }}"
+  loop: "{{ user_creation_result.results }}"
+  run_once: true
+  when: 
+    - opensearch_security_users is defined
+    - user_creation_result.results is defined
+  tags: security_management
+
+- name: Security Management | Refresh OpenSearch Security cache
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_opendistro/_security/api/cache"
+    method: DELETE
+    user: admin
+    password: "{{ admin_password }}"
+    force_basic_auth: yes
+    validate_certs: no
+    status_code: [200]
+    timeout: 30
+  register: cache_refresh_result
+  run_once: true
+  tags: security_management
+
+- name: Security Management | Display cache refresh result
+  debug:
+    msg: "Cache refresh - Status: {{ cache_refresh_result.status }}"
+  run_once: true
+  when: cache_refresh_result is defined
+  tags: security_management
+
+- name: Security Management | Create role mappings
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_opendistro/_security/api/rolesmapping/{{ item.role_name }}"
+    method: PUT
+    user: admin
+    password: "{{ admin_password }}"
+    force_basic_auth: yes
+    validate_certs: no
+    headers:
+      Content-Type: "application/json"
+    body_format: json
+    body:
+      backend_roles: "{{ item.backend_roles | default([]) }}"
+      hosts: "{{ item.hosts | default([]) }}"
+      users: "{{ item.users | default([]) }}"
+      and_backend_roles: "{{ item.and_backend_roles | default([]) }}"
+      description: "{{ item.description | default('') }}"
+    status_code: [200, 201]
+    timeout: 30
+  loop: "{{ opensearch_role_mappings | default([]) }}"
+  register: role_mapping_result
+  run_once: true
+  when: opensearch_role_mappings is defined
+  tags: security_management
+
+- name: Security Management | Display role mapping results
+  debug:
+    msg: "Role mapping {{ item.item.role_name }} - Status: {{ item.status }}"
+  loop: "{{ role_mapping_result.results }}"
+  run_once: true
+  when: 
+    - opensearch_role_mappings is defined
+    - role_mapping_result.results is defined
+  tags: security_management
+
+- name: Security Management | Verify user assignments
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_opendistro/_security/api/internalusers/{{ item.name }}"
+    method: GET
+    user: admin
+    password: "{{ admin_password }}"
+    force_basic_auth: yes
+    validate_certs: no
+    status_code: [200]
+    timeout: 30
+  loop: "{{ opensearch_security_users | default([]) }}"
+  register: user_verification_result
+  run_once: true
+  when: opensearch_security_users is defined
+  tags: security_management
+
+- name: Security Management | Display user verification
+  debug:
+    msg: "User {{ item.item.name }} created successfully"
+  loop: "{{ user_verification_result.results }}"
+  run_once: true
+  when: 
+    - opensearch_security_users is defined
+    - user_verification_result.results is defined
+  tags: security_management
+
+- name: Security Management | Verify role mappings
+  uri:
+    url: "https://{{ hostvars[inventory_hostname]['ip'] }}:{{ os_api_port }}/_opendistro/_security/api/rolesmapping/{{ item.role_name }}"
+    method: GET
+    user: admin
+    password: "{{ admin_password }}"
+    force_basic_auth: yes
+    validate_certs: no
+    status_code: [200]
+    timeout: 30
+  loop: "{{ opensearch_role_mappings | default([]) }}"
+  register: role_mapping_verification_result
+  run_once: true
+  when: opensearch_role_mappings is defined
+  tags: security_management
+
+- name: Security Management | Display role mapping verification
+  debug:
+    msg: "Role {{ item.item.role_name }} mapped to users: {{ item.json[item.item.role_name].users | default([]) }}"
+  loop: "{{ role_mapping_verification_result.results }}"
+  run_once: true
+  when: 
+    - opensearch_role_mappings is defined
+    - role_mapping_verification_result.results is defined
+  tags: security_management
